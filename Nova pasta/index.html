@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Licen-C - Licenciamento de Obras Digital (Supabase)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f0f2f5; }
+        .loader { border: 4px solid #f3f3f3; border-top: 4px solid #3498db; border-radius: 50%; width: 30px; height: 30px; animation: spin 1s linear infinite; }
+        .small-loader { width: 20px; height: 20px; border-top: 3px solid #fff; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="antialiased text-gray-800 h-screen">
+
+    <div id="root" class="h-full">
+        <!-- O conteúdo da aplicação será renderizado aqui pelo JavaScript -->
+    </div>
+    
+    <script type="module">
+        // --- CONFIGURAÇÃO DO SUPABASE ---
+        const SUPABASE_URL = 'https://zxjgagzydksefcvucilj.supabase.co';
+        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp4amdhZ3p5ZGtzZWZjdnVjaWxqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTQyMjY2ODAsImV4cCI6MjA2OTgwMjY4MH0.3PMr_4jygJs4eHt4yR2U3xDx14Huf5cHMSCWtsEk4s8';
+
+        const { createClient } = supabase;
+        const supabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+        let currentUserData = null;
+        
+        // --- ELEMENTO RAIZ ---
+        const root = document.getElementById('root');
+        
+        // --- AUTENTICAÇÃO E ROTEAMENTO INICIAL ---
+        supabaseClient.auth.onAuthStateChange(async (event, session) => {
+            if (session) {
+                const { data, error } = await supabaseClient
+                    .from('users')
+                    .select('*')
+                    .eq('id', session.user.id)
+                    .single();
+                
+                if (data) {
+                    currentUserData = data;
+                    if (currentUserData.role === 'employee') showPortal('employee');
+                    else if (currentUserData.status === 'approved') showPortal('citizen');
+                    else if (currentUserData.status === 'pending') showStatusView('Pendente', 'A sua conta está a aguardar aprovação por um funcionário.');
+                    else if (currentUserData.status === 'rejected') showStatusView('Recusada', 'A sua conta foi recusada. Por favor, contacte o suporte.');
+                } else {
+                    await supabaseClient.auth.signOut();
+                }
+            } else {
+                showAuthView('login');
+            }
+        });
+        
+        // --- LÓGICA DA TELA DE AUTENTICAÇÃO ---
+        function showAuthView(view) {
+            root.innerHTML = getAuthScreenHTML();
+            
+            const loginView = document.getElementById('login-view');
+            const signupView = document.getElementById('signup-view');
+            const statusView = document.getElementById('status-view');
+            
+            [loginView, signupView, statusView].forEach(v => v && v.classList.add('hidden'));
+            
+            if (view === 'login' && loginView) loginView.classList.remove('hidden');
+            else if (view === 'signup' && signupView) signupView.classList.remove('hidden');
+            else if (view === 'status' && statusView) statusView.classList.remove('hidden');
+            
+            lucide.createIcons();
+        }
+
+        function showStatusView(title, message) {
+            showAuthView('status');
+            document.getElementById('status-title').textContent = title;
+            document.getElementById('status-message').textContent = message;
+        }
+        
+        // --- GESTÃO DE EVENTOS CENTRALIZADA ---
+        document.addEventListener('click', (e) => {
+            const target = e.target.closest('button, a');
+            if (!target) return;
+
+            if (target.id === 'show-signup-view') {
+                e.preventDefault();
+                showAuthView('signup');
+            }
+            if (target.id === 'show-login-view') {
+                e.preventDefault();
+                showAuthView('login');
+            }
+            if (target.id === 'status-logout-btn') {
+                logout();
+            }
+            if (target.closest('#logout-btn-citizen') || target.closest('#logout-btn-employee')) {
+                logout();
+            }
+            if (target.closest('#nav-dashboard-employee')) {
+                e.preventDefault();
+                handleEmployeeNav('dashboard');
+            }
+            if (target.closest('#nav-verify-accounts')) {
+                e.preventDefault();
+                handleEmployeeNav('verify');
+            }
+             if (target.closest('#nav-manage-laws')) {
+                e.preventDefault();
+                handleEmployeeNav('manage-laws');
+            }
+             if (target.closest('.approve-user-btn')) {
+                const userId = target.closest('.approve-user-btn').dataset.id;
+                updateUserStatus(userId, 'approved');
+            }
+            if (target.closest('.reject-user-btn')) {
+                const userId = target.closest('.reject-user-btn').dataset.id;
+                updateUserStatus(userId, 'rejected');
+            }
+        });
+
+        document.addEventListener('submit', (e) => {
+            e.preventDefault();
+            if (e.target.id === 'login-form') handleLogin(e);
+            if (e.target.id === 'signup-form') handleSignup(e);
+        });
+
+        document.addEventListener('input', (e) => {
+            if (e.target.id === 'signup-email') {
+                const biSection = document.getElementById('bi-upload-section');
+                const signupTitle = document.getElementById('signup-title');
+                const signupSubtitle = document.getElementById('signup-subtitle');
+                const signupName = document.getElementById('signup-name');
+                const signupBi = document.getElementById('signup-bi');
+
+                if (e.target.value === 'carlenioian@gmail.com') {
+                    if(biSection) biSection.classList.add('hidden');
+                    if(signupBi) signupBi.required = false;
+                    if(signupTitle) signupTitle.textContent = 'Criar Conta de Administrador';
+                    if(signupSubtitle) signupSubtitle.textContent = 'Esta conta será criada com permissões de funcionário.';
+                    if(signupName) signupName.value = 'Administrador Principal';
+                } else {
+                    if(biSection) biSection.classList.remove('hidden');
+                    if(signupBi) signupBi.required = true;
+                    if(signupTitle) signupTitle.textContent = 'Criar Nova Conta de Munícipe';
+                    if(signupSubtitle) signupSubtitle.textContent = 'A sua conta precisará de ser verificada por um funcionário.';
+                }
+            }
+        });
+
+        async function handleLogin(e) {
+            const email = document.getElementById('login-email').value;
+            const password = document.getElementById('login-password').value;
+            const errorDiv = document.getElementById('login-error');
+            
+            const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+
+            if (error) {
+                 if(errorDiv) {
+                    errorDiv.textContent = "Email ou senha inválidos.";
+                    errorDiv.classList.remove('hidden');
+                 }
+            }
+        }
+
+        function sanitizeFileName(filename) {
+            return filename
+                .normalize("NFD") // Normaliza para decompor acentos
+                .replace(/[\u0300-\u036f]/g, "") // Remove os acentos
+                .replace(/[^a-zA-Z0-9._-]/g, '_') // Substitui caracteres não seguros por _
+                .replace(/\s+/g, '_'); // Substitui espaços por _
+        }
+
+        async function handleSignup(e) {
+            const name = document.getElementById('signup-name').value;
+            const email = document.getElementById('signup-email').value;
+            const password = document.getElementById('signup-password').value;
+            const biFile = document.getElementById('signup-bi').files[0];
+            const errorDiv = document.getElementById('signup-error');
+            
+            const isAdminSignUp = email === 'carlenioian@gmail.com';
+
+            if (!biFile && !isAdminSignUp) { 
+                errorDiv.textContent = "Por favor, selecione uma foto do BI."; 
+                errorDiv.classList.remove('hidden'); 
+                return; 
+            }
+
+            const submitBtn = document.getElementById('signup-submit-btn');
+            submitBtn.disabled = true;
+
+            try {
+                const { data: authData, error: authError } = await supabaseClient.auth.signUp({ email, password });
+                if (authError) throw authError;
+
+                const user = authData.user;
+                let biPhotoUrl = null;
+                if (!isAdminSignUp && biFile) {
+                    const sanitizedFileName = sanitizeFileName(biFile.name);
+                    const filePath = `${user.id}/${sanitizedFileName}`;
+                    const { error: uploadError } = await supabaseClient.storage.from('biphotos').upload(filePath, biFile);
+                    if (uploadError) throw uploadError;
+                    const { data: urlData } = supabaseClient.storage.from('biphotos').getPublicUrl(filePath);
+                    biPhotoUrl = urlData.publicUrl;
+                }
+                
+                const { error: insertError } = await supabaseClient
+                    .from('users')
+                    .insert({ id: user.id, name, email, bi_photo_url: biPhotoUrl, role: isAdminSignUp ? 'employee' : 'citizen', status: isAdminSignUp ? 'approved' : 'pending' });
+                if (insertError) throw insertError;
+
+                showStatusView(isAdminSignUp ? 'Conta de Administrador Criada' : 'Registo Concluído', isAdminSignUp ? 'Pode agora fazer o login com as credenciais de administrador.' : 'A sua conta foi criada e está a aguardar aprovação.');
+
+            } catch (error) {
+                errorDiv.textContent = `Erro: ${error.message}`;
+                errorDiv.classList.remove('hidden');
+            } finally {
+                submitBtn.disabled = false;
+            }
+        }
+        
+        // --- LÓGICA DOS PORTAIS ---
+        async function showPortal(role) {
+            showAuthView('hidden');
+            root.innerHTML = `<div id="app-container" class="h-full"></div>`;
+            const appContainer = document.getElementById('app-container');
+            appContainer.innerHTML = role === 'citizen' ? getCitizenPortalHTML() : getEmployeePortalHTML();
+            
+            if (role === 'citizen') {
+                handleCitizenNav('dashboard');
+            } else { // employee
+                handleEmployeeNav('dashboard');
+            }
+            lucide.createIcons();
+        }
+
+        async function logout() {
+            await supabaseClient.auth.signOut();
+            currentUserData = null;
+            showAuthView('login');
+        }
+        
+        // --- PORTAL DO FUNCIONÁRIO ---
+        function handleEmployeeNav(section) {
+            document.querySelectorAll('.nav-employee-item').forEach(item => {
+                item.classList.remove('bg-blue-50', 'font-semibold');
+                item.classList.add('text-gray-600', 'hover:bg-gray-100');
+            });
+
+            const employeePageTitle = document.getElementById('employee-page-title');
+
+            if (section === 'dashboard') {
+                document.getElementById('nav-dashboard-employee').classList.add('bg-blue-50', 'font-semibold');
+                if(employeePageTitle) employeePageTitle.textContent = 'Análise de Processos';
+                renderEmployeeProcessDashboard();
+            } else if (section === 'verify') {
+                document.getElementById('nav-verify-accounts').classList.add('bg-blue-50', 'font-semibold');
+                if(employeePageTitle) employeePageTitle.textContent = 'Verificação de Contas';
+                renderEmployeeAccountVerification();
+            } else if (section === 'manage-laws') {
+                document.getElementById('nav-manage-laws').classList.add('bg-blue-50', 'font-semibold');
+                if(employeePageTitle) employeePageTitle.textContent = 'Gerir Leis';
+                renderLawManagement();
+            }
+        }
+        
+        async function updateUserStatus(userId, status) {
+            const { error } = await supabaseClient
+                .from('users')
+                .update({ status })
+                .eq('id', userId);
+            if (error) console.error("Erro ao atualizar status do utilizador:", error);
+            else renderEmployeeAccountVerification(); // Re-renderiza a lista
+        }
+
+        async function renderEmployeeAccountVerification() {
+            const { data: users, error } = await supabaseClient.from('users').select('*');
+            if (error) { console.error("Erro a carregar utilizadores:", error); return; }
+
+            const pendingUsers = users.filter(u => u.status === 'pending' && u.role === 'citizen');
+            let content = '<div class="space-y-4">';
+            if (pendingUsers.length === 0) content += '<p>Nenhuma conta a aguardar verificação.</p>';
+            
+            pendingUsers.forEach(user => {
+                content += `
+                    <div class="bg-white p-4 rounded-lg shadow">
+                        <div class="flex items-start justify-between">
+                            <div>
+                                <p class="font-semibold">${user.name}</p>
+                                <p class="text-sm text-gray-500">${user.email}</p>
+                                ${user.bi_photo_url ? `<a href="${user.bi_photo_url}" target="_blank" class="text-sm text-blue-600 hover:underline">Ver BI</a>` : '<p class="text-sm text-red-500">BI não submetido</p>'}
+                            </div>
+                            <div class="flex space-x-2">
+                                <button data-id="${user.id}" class="approve-user-btn p-2 bg-green-100 text-green-700 rounded-full hover:bg-green-200"><i data-lucide="check" class="h-5 w-5"></i></button>
+                                <button data-id="${user.id}" class="reject-user-btn p-2 bg-red-100 text-red-700 rounded-full hover:bg-red-200"><i data-lucide="x" class="h-5 w-5"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            });
+            content += '</div>';
+            const employeeContentArea = document.getElementById('employee-content-area');
+            if(employeeContentArea) employeeContentArea.innerHTML = content;
+            lucide.createIcons();
+        }
+        
+        function renderEmployeeProcessDashboard() {
+            const employeeContentArea = document.getElementById('employee-content-area');
+            if(employeeContentArea) employeeContentArea.innerHTML = '<h2>Painel de Análise de Processos</h2><p>Aqui aparecerão todos os processos submetidos.</p>';
+        }
+
+        function handleCitizenNav() {
+            const citizenContentArea = document.getElementById('citizen-content-area');
+            if(citizenContentArea) citizenContentArea.innerHTML = '<h2>Painel do Cidadão</h2><p>Aqui aparecerão os seus processos.</p>';
+        }
+
+        async function renderLawManagement() {
+            const { data: laws, error } = await supabaseClient.from('laws').select('*').order('created_at', { ascending: false });
+            if (error) { console.error("Erro a carregar leis:", error); return; }
+
+            const employeeContentArea = document.getElementById('employee-content-area');
+            if (!employeeContentArea) return;
+
+            let lawListHTML = '';
+            if (laws.length > 0) {
+                laws.forEach(law => {
+                    lawListHTML += `
+                        <div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg border">
+                            <div>
+                                <p class="font-medium">${law.title}</p>
+                                <p class="text-sm text-gray-500">${law.summary}</p>
+                            </div>
+                            <button data-id="${law.id}" class="remove-law-btn p-2 text-red-500 hover:bg-red-100 rounded-full"><i data-lucide="trash-2" class="h-5 w-5"></i></button>
+                        </div>
+                    `;
+                });
+            } else {
+                lawListHTML = '<p class="text-center text-gray-500">Nenhuma lei adicionada.</p>';
+            }
+
+            const content = `
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                    <div>
+                        <h3 class="text-xl font-semibold mb-4">Adicionar Nova Lei</h3>
+                        <div class="bg-white p-6 rounded-lg shadow">
+                            <form id="new-law-form" class="space-y-4">
+                                <input id="new-law-title" type="text" required class="w-full px-4 py-2 border border-gray-300 rounded-lg" placeholder="Título da Lei ou Regulamento">
+                                <textarea id="new-law-summary" required class="w-full px-4 py-2 border border-gray-300 rounded-lg" rows="4" placeholder="Breve resumo..."></textarea>
+                                <div>
+                                    <label for="law-file-upload" class="block text-sm font-medium text-gray-700">Anexar o documento (PDF)</label>
+                                    <input id="law-file-upload" type="file" required accept=".pdf" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                                </div>
+                                <button type="submit" class="w-full py-2 px-4 text-sm font-medium rounded-lg text-white bg-blue-600 hover:bg-blue-700">Adicionar Lei</button>
+                            </form>
+                        </div>
+                    </div>
+                    <div>
+                        <h3 class="text-xl font-semibold mb-4">Leis Existentes</h3>
+                        <div class="space-y-3">${lawListHTML}</div>
+                    </div>
+                </div>
+            `;
+            employeeContentArea.innerHTML = content;
+            lucide.createIcons();
+        }
+        
+        async function handleAddNewLaw(e) {
+            const title = document.getElementById('new-law-title').value;
+            const summary = document.getElementById('new-law-summary').value;
+            const file = document.getElementById('law-file-upload').files[0];
+            if (!title || !summary || !file) {
+                alert("Por favor, preencha todos os campos e anexe um ficheiro.");
+                return;
+            }
+
+            try {
+                const sanitizedFileName = sanitizeFileName(file.name);
+                const filePath = `public/${sanitizedFileName}`;
+                const { error: uploadError } = await supabaseClient.storage.from('laws').upload(filePath, file);
+                if (uploadError) throw uploadError;
+
+                const { data: urlData } = supabaseClient.storage.from('laws').getPublicUrl(filePath);
+
+                const { error: insertError } = await supabaseClient
+                    .from('laws')
+                    .insert({ title, summary, download_url: urlData.publicUrl, file_name: sanitizedFileName });
+
+                if (insertError) throw insertError;
+                
+                e.target.reset();
+                renderLawManagement();
+            } catch (error) {
+                console.error("Erro ao adicionar nova lei:", error);
+                alert("Ocorreu um erro ao adicionar a lei.");
+            }
+        }
+
+        async function removeLaw(lawId) {
+            try {
+                const { data: law, error: fetchError } = await supabaseClient.from('laws').select('file_name').eq('id', lawId).single();
+                if (fetchError) throw fetchError;
+                
+                if (law.file_name) {
+                    const { error: deleteError } = await supabaseClient.storage.from('laws').remove([`public/${law.file_name}`]);
+                    if (deleteError) console.error("Aviso: o ficheiro no storage não foi removido:", deleteError.message);
+                }
+
+                const { error: dbError } = await supabaseClient.from('laws').delete().eq('id', lawId);
+                if (dbError) throw dbError;
+
+                renderLawManagement();
+            } catch (error) {
+                console.error("Erro ao remover a lei:", error);
+                alert("Ocorreu um erro ao remover a lei.");
+            }
+        }
+
+        function getAuthScreenHTML() {
+            return `<div id="auth-screen" class="flex items-center justify-center h-full bg-gray-100 p-4">
+                <div class="w-full max-w-md">
+                    <div id="login-view" class="p-8 space-y-6 bg-white rounded-2xl shadow-lg">
+                        <div class="flex flex-col items-center"><i data-lucide="building-2" class="h-12 w-12 text-blue-600"></i><h1 class="mt-4 text-3xl font-bold text-gray-900">Licen-C</h1><p class="mt-2 text-gray-600">Bem-vindo de volta</p></div>
+                        <div id="login-error" class="hidden p-3 text-sm text-red-700 bg-red-100 rounded-lg"></div>
+                        <form id="login-form" class="space-y-4">
+                            <input id="login-email" type="email" required class="w-full px-4 py-3 border border-gray-300 rounded-lg" placeholder="Email" value="carlenioian@gmail.com">
+                            <input id="login-password" type="password" required class="w-full px-4 py-3 border border-gray-300 rounded-lg" placeholder="Senha" value="administrador">
+                            <button type="submit" class="w-full py-3 px-4 text-sm font-medium rounded-lg text-white bg-blue-600 hover:bg-blue-700">Entrar</button>
+                        </form>
+                        <p class="text-center text-sm pt-4">Não tem uma conta? <a href="#" id="show-signup-view" class="font-medium text-blue-600 hover:text-blue-500">Crie uma aqui</a>.</p>
+                    </div>
+                    <div id="signup-view" class="hidden p-8 space-y-4 bg-white rounded-2xl shadow-lg">
+                        <div class="flex items-start">
+                            <div>
+                                <h2 id="signup-title" class="text-2xl font-bold text-gray-900">Criar Nova Conta de Munícipe</h2>
+                                <p id="signup-subtitle" class="mt-1 text-sm text-gray-500">A sua conta precisará de ser verificada por um funcionário.</p>
+                            </div>
+                        </div>
+                        <div id="signup-error" class="hidden p-3 text-sm text-red-700 bg-red-100 rounded-lg"></div>
+                        <form id="signup-form" class="space-y-3">
+                            <input id="signup-name" type="text" required class="w-full px-4 py-2 border border-gray-300 rounded-lg" placeholder="Nome Completo">
+                            <input id="signup-email" type="email" required class="w-full px-4 py-2 border border-gray-300 rounded-lg" placeholder="Email">
+                            <input id="signup-password" type="password" required class="w-full px-4 py-2 border border-gray-300 rounded-lg" placeholder="Senha">
+                            <div id="bi-upload-section">
+                                <label for="signup-bi" class="block text-sm font-medium text-gray-700">Foto do Bilhete de Identidade</label>
+                                <input id="signup-bi" type="file" required accept="image/*" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                            </div>
+                            <button type="submit" id="signup-submit-btn" class="w-full py-3 px-4 text-sm font-medium rounded-lg text-white bg-blue-600 hover:bg-blue-700 flex items-center justify-center">
+                                <span class="btn-text">Criar Conta</span>
+                                <div class="loader small-loader hidden"></div>
+                            </button>
+                        </form>
+                        <p class="text-center text-sm">Já tem uma conta? <a href="#" id="show-login-view" class="font-medium text-blue-600 hover:text-blue-500">Faça o login</a>.</p>
+                    </div>
+                    <div id="status-view" class="hidden p-8 space-y-6 text-center bg-white rounded-2xl shadow-lg">
+                        <h2 id="status-title" class="text-2xl font-bold text-gray-900"></h2>
+                        <p id="status-message" class="text-gray-600"></p>
+                        <button id="status-logout-btn" class="w-full py-3 px-4 text-sm font-medium rounded-lg text-white bg-gray-600 hover:bg-gray-700">Voltar</button>
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        function getCitizenPortalHTML() {
+            return `<div id="citizen-portal" class="h-full"><div class="flex h-full"><aside class="w-64 flex-shrink-0 bg-white border-r border-gray-200 flex-col sm:flex hidden"><div class="h-16 flex items-center justify-between px-6 border-b border-gray-200"><div class="flex items-center"><i data-lucide="building-2" class="h-8 w-8 text-blue-600"></i><h1 class="ml-3 text-xl font-bold text-gray-800">Licen-C</h1></div><button id="logout-btn-citizen" title="Sair"><i data-lucide="log-out" class="h-5 w-5 text-gray-500 hover:text-red-600"></i></button></div><nav class="flex-1 px-4 py-6 space-y-2"><a href="#" id="nav-dashboard-citizen" class="nav-citizen-item flex items-center px-4 py-2 text-gray-700 bg-blue-50 rounded-lg font-semibold"><i data-lucide="layout-dashboard" class="h-5 w-5 mr-3"></i>Painel de Controle</a><a href="#" id="nav-laws-citizen" class="nav-citizen-item flex items-center px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg"><i data-lucide="scale" class="h-5 w-5 mr-3"></i>Leis e Regulamentos</a></nav><div class="px-6 py-4 border-t border-gray-200"><button id="add-process-btn" class="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-blue-700 flex items-center justify-center"><i data-lucide="plus" class="h-5 w-5 mr-2"></i>Novo Pedido</button></div></aside><main class="flex-1 flex flex-col overflow-hidden"><header class="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-6"><h2 id="page-title-citizen" class="text-2xl font-semibold text-gray-800">Painel de Controle</h2><div class="flex items-center space-x-4"><span id="user-id-citizen" class="text-xs text-gray-400"></span><img src="https://placehold.co/40x40/E2E8F0/4A5568?text=C" alt="Avatar do usuário" class="rounded-full h-10 w-10"></div></header><div id="citizen-content-area" class="flex-1 overflow-y-auto p-6"></div></main></div></div>`;
+        }
+
+        function getEmployeePortalHTML() {
+            return `<div id="employee-portal" class="h-full"><div class="flex h-full"><aside class="w-64 flex-shrink-0 bg-white border-r border-gray-200 flex-col sm:flex hidden"><div class="h-16 flex items-center justify-between px-6 border-b border-gray-200"><div class="flex items-center"><i data-lucide="building-2" class="h-8 w-8 text-blue-600"></i><h1 class="ml-3 text-xl font-bold text-gray-800">Licen-C <span class="text-sm font-normal text-blue-700">Admin</span></h1></div><button id="logout-btn-employee" title="Sair"><i data-lucide="log-out" class="h-5 w-5 text-gray-500 hover:text-red-600"></i></button></div><nav class="flex-1 px-4 py-6 space-y-2"><a href="#" id="nav-dashboard-employee" class="nav-employee-item flex items-center px-4 py-2 text-gray-700 bg-blue-50 rounded-lg font-semibold"><i data-lucide="inbox" class="h-5 w-5 mr-3"></i>Análise de Processos</a><a href="#" id="nav-verify-accounts" class="nav-employee-item flex items-center px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg"><i data-lucide="user-check" class="h-5 w-5 mr-3"></i>Verificar Contas</a><a href="#" id="nav-manage-laws" class="nav-employee-item flex items-center px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg"><i data-lucide="library" class="h-5 w-5 mr-3"></i>Gerir Leis</a></nav></aside><main class="flex-1 flex flex-col overflow-hidden"><header class="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-6"><h2 id="employee-page-title" class="text-2xl font-semibold text-gray-800">Análise de Processos</h2><div class="flex items-center space-x-4"><span id="user-id-employee" class="text-xs text-gray-400"></span><img src="https://placehold.co/40x40/BFDBFE/1E3A8A?text=F" alt="Avatar do funcionário" class="rounded-full h-10 w-10"></div></header><div id="employee-content-area" class="flex-1 overflow-y-auto p-6"></div></main></div></div>`;
+        }
+        
+        // --- Inicialização da App ---
+        ensureAdminExists();
+
+    </script>
+</body>
+</html>
